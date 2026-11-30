@@ -36,15 +36,22 @@ for n in SIZES:
     netlist = stem.with_suffix(".json")
     yosys_log = pathlib.Path(f"{stem}.yosys.log")
 
-    # Avoid the Yosys 0.52 assertion triggered by hierarchy -chparam N ...
-    # on mixed_precision_pe's parameterized instances. Explicitly chparam
-    # the array *before* hierarchy elaborates its parameterized children.
+    # Elaborate from deferred ASTs once, using a fixed-size wrapper.
+    # This avoids repeated parameter derivation and preserves a stable top name.
+    wrapper = OUT / f"array_{n}_top.v"
+    wrapper.write_text(
+        f"module array_top(input clk, rst_n, clear, enable, mode_int4, "
+        f"input [{n*8-1}:0] a_rows, b_cols, "
+        f"output [{n*n*32-1}:0] accumulators);\n"
+        f"systolic_array #(.N({n}), .ACC_W(32)) dut "
+        "(.clk(clk), .rst_n(rst_n), .clear(clear), .enable(enable), "
+        ".mode_int4(mode_int4), .a_rows(a_rows), .b_cols(b_cols), "
+        ".accumulators(accumulators));\nendmodule\n"
+    )
     yosys_script = (
-        f"read_verilog -sv {ROOT / 'rtl/compute/mixed_precision_pe.sv'} "
-        f"{ROOT / 'rtl/compute/systolic_array.sv'}; "
-        f"chparam -set N {n} systolic_array; "
-        "hierarchy -check -top systolic_array; "
-        f"synth_ice40 -top systolic_array -json {netlist}"
+        f"read_verilog -sv -defer {ROOT / 'rtl/compute/mixed_precision_pe.sv'} "
+        f"{ROOT / 'rtl/compute/systolic_array.sv'} {wrapper}; "
+        f"synth_ice40 -top array_top -json {netlist}"
     )
     print(f"[N={n}] Yosys synthesis", flush=True)
     synth = run_logged(["yosys", "-p", yosys_script], yosys_log)
@@ -58,10 +65,8 @@ for n in SIZES:
 
     try:
         modules = json.loads(netlist.read_text())["modules"]
-        top_cells = modules["systolic_array"]["cells"]
-        # Report resources across the hierarchy, not only the top module.
-        # synth_ice40 usually flattens the design, but sum every module
-        # when a mapping tool retains additional submodules.
+        top_cells = modules["array_top"]["cells"]
+        # synth_ice40 flattens the compute hierarchy into the wrapper.
         types = [c["type"] for c in top_cells.values()]
         row.update(
             lut4=types.count("SB_LUT4"),
