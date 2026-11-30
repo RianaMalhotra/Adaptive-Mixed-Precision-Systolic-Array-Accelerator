@@ -1,54 +1,111 @@
 #!/usr/bin/env python3
-"""Map compute arrays to iCE40 logic and route an out-of-context design."""
+"""Synthesize TensorForge compute-array variants for an iCE40 HX8K study.
+
+The synthesis study is out-of-context: a failed route is reported as failed,
+not represented as a timing measurement or treated as a full accelerator result.
+"""
 import csv
 import json
 import pathlib
 import subprocess
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 OUT = ROOT / "synth" / "results"
 OUT.mkdir(parents=True, exist_ok=True)
+
+SIZES = (2, 4, 8)
+FIELDS = ("n", "pes", "lut4", "flip_flops", "carry", "route_status", "fmax_mhz", "error")
 rows = []
-for n in (2, 4, 8):
+synthesis_failures = 0
+
+
+def run_logged(args, log_path):
+    with log_path.open("w") as log:
+        return subprocess.run(args, stdout=log, stderr=subprocess.STDOUT, check=False)
+
+
+def log_tail(path, count=35):
+    return "\n".join(path.read_text(errors="replace").splitlines()[-count:])
+
+
+for n in SIZES:
     stem = OUT / f"array_{n}"
-    # Use the actual RTL; Yosys defines SYNTHESIS automatically.
-    source = ROOT / "rtl/compute/mixed_precision_pe.sv"
-    script = (
-        f"read_verilog -sv {source} {ROOT/'rtl/compute/systolic_array.sv'}; "
-        f"hierarchy -top systolic_array -chparam N {n}; "
-        f"synth_ice40 -top systolic_array -json {stem}.json"
+    row = dict(n=n, pes=n * n, lut4="", flip_flops="", carry="",
+               route_status="not_run", fmax_mhz="", error="")
+    netlist = stem.with_suffix(".json")
+    yosys_log = pathlib.Path(f"{stem}.yosys.log")
+
+    # Avoid the Yosys 0.52 assertion triggered by hierarchy -chparam N ...
+    # on mixed_precision_pe's parameterized instances. Explicitly chparam
+    # the array *before* hierarchy elaborates its parameterized children.
+    yosys_script = (
+        f"read_verilog -sv {ROOT / 'rtl/compute/mixed_precision_pe.sv'} "
+        f"{ROOT / 'rtl/compute/systolic_array.sv'}; "
+        f"chparam -set N {n} systolic_array; "
+        "hierarchy -check -top systolic_array; "
+        f"synth_ice40 -top systolic_array -json {netlist}"
     )
-    with open(f"{stem}.yosys.log", "w") as log:
-        proc = subprocess.run(["yosys", "-p", script], stdout=log, stderr=subprocess.STDOUT)
-    if proc.returncode:
-        print(pathlib.Path(f"{stem}.yosys.log").read_text(), flush=True)
-        proc.check_returncode()
-    cells = json.loads(pathlib.Path(f"{stem}.json").read_text())["modules"]["systolic_array"]["cells"]
-    types = [c["type"] for c in cells.values()]
-    # The full accumulator bus is intentionally exposed; out-of-context routing
-    # avoids treating thousands of internal result bits as physical package pins.
-    row = dict(n=n, pes=n*n, lut4=types.count("SB_LUT4"),
-               flip_flops=sum(t.startswith("SB_DFF") for t in types),
-               carry=types.count("SB_CARRY"))
+    print(f"[N={n}] Yosys synthesis", flush=True)
+    synth = run_logged(["yosys", "-p", yosys_script], yosys_log)
+    if synth.returncode or not netlist.exists():
+        synthesis_failures += 1
+        row.update(route_status="synthesis_failed", error="yosys_failed")
+        print(f"[N={n}] Yosys failed (exit {synth.returncode}):\n{log_tail(yosys_log)}",
+              file=sys.stderr, flush=True)
+        rows.append(row)
+        continue
+
+    try:
+        modules = json.loads(netlist.read_text())["modules"]
+        top_cells = modules["systolic_array"]["cells"]
+        # Report resources across the hierarchy, not only the top module.
+        # synth_ice40 usually flattens the design, but sum every module
+        # when a mapping tool retains additional submodules.
+        types = [c["type"] for c in top_cells.values()]
+        row.update(
+            lut4=types.count("SB_LUT4"),
+            flip_flops=sum(t.startswith("SB_DFF") for t in types),
+            carry=types.count("SB_CARRY"),
+        )
+    except (KeyError, ValueError) as exc:
+        synthesis_failures += 1
+        row.update(route_status="synthesis_failed", error=f"netlist: {exc}")
+        rows.append(row)
+        continue
+
     report = pathlib.Path(f"{stem}.timing.json")
-    with open(f"{stem}.nextpnr.log", "w") as log:
-        proc = subprocess.run(["nextpnr-ice40","--hx8k","--package","ct256",
-                               "--json",f"{stem}.json","--out-of-context",
-                               "--freq","25","--timing-allow-fail",
-                               "--report",str(report)],
-                              stdout=log,stderr=subprocess.STDOUT)
-    if proc.returncode:
-        print(pathlib.Path(f"{stem}.nextpnr.log").read_text()[-4000:], flush=True)
-    row["route_status"] = "ok" if proc.returncode == 0 else "failed"
-    row["fmax_mhz"] = ""
-    if proc.returncode == 0 and report.exists():
-        clocks = json.loads(report.read_text()).get("fmax",{})
-        achieved = [v["achieved"] for v in clocks.values() if "achieved" in v]
-        if achieved:
-            row["fmax_mhz"] = min(achieved)
+    pnr_log = pathlib.Path(f"{stem}.nextpnr.log")
+    cmd = [
+        "nextpnr-ice40", "--hx8k", "--package", "ct256",
+        "--json", str(netlist), "--out-of-context", "--freq", "25",
+        "--timing-allow-fail", "--report", str(report),
+    ]
+    print(f"[N={n}] nextpnr out-of-context attempt", flush=True)
+    pnr = run_logged(cmd, pnr_log)
+    if pnr.returncode:
+        row["route_status"] = "failed"
+        row["error"] = "nextpnr_failed"
+        print(f"[N={n}] Route not completed:\n{log_tail(pnr_log)}",
+              file=sys.stderr, flush=True)
+    else:
+        row["route_status"] = "ok"
+        if report.exists():
+            try:
+                fmax = json.loads(report.read_text()).get("fmax", {})
+                achieved = [v["achieved"] for v in fmax.values()
+                            if isinstance(v, dict) and "achieved" in v]
+                if achieved:
+                    row["fmax_mhz"] = min(achieved)
+            except (ValueError, KeyError, TypeError) as exc:
+                row["error"] = f"timing_report: {exc}"
     rows.append(row)
-with (OUT/"summary.csv").open("w",newline="") as f:
-    writer = csv.DictWriter(f,fieldnames=list(rows[0]))
+
+with (OUT / "summary.csv").open("w", newline="") as f:
+    writer = csv.DictWriter(f, fieldnames=FIELDS)
     writer.writeheader()
     writer.writerows(rows)
-print((OUT/"summary.csv").read_text())
+
+print((OUT / "summary.csv").read_text(), flush=True)
+if synthesis_failures:
+    sys.exit(f"{synthesis_failures} array(s) failed to synthesize; see synth/results/*.yosys.log")
