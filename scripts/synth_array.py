@@ -87,6 +87,13 @@ for n in SIZES:
         "--timing-allow-fail", "--report", str(report),
     ]
     print(f"[N={n}] nextpnr out-of-context attempt", flush=True)
+    # Older nextpnr-ice40 builds do not support out-of-context routing.
+    help_result = subprocess.run(["nextpnr-ice40", "--help"], capture_output=True, text=True)
+    if "--out-of-context" not in help_result.stdout + help_result.stderr:
+        row.update(route_status="unsupported", error="nextpnr_no_out_of_context")
+        print("Out-of-context routing unsupported by installed nextpnr; synthesis results retained.", flush=True)
+        rows.append(row)
+        continue
     pnr = run_logged(cmd, pnr_log)
     if pnr.returncode:
         row["route_status"] = "failed"
