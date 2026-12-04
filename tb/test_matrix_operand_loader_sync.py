@@ -36,7 +36,7 @@ async def synchronous_sram_read_latency_and_padding(dut):
     await tick()
     dut.start.value=0
     aw,bw={},{}
-    for _ in range(300):
+    for _ in range(2 * 2 * 4 * 32 + 10):
         if int(dut.a_write.value): aw[int(dut.write_addr.value)]=int(dut.write_data.value)
         if int(dut.b_write.value): bw[int(dut.write_addr.value)]=int(dut.write_data.value)
         if int(dut.done.value): break
