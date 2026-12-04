@@ -69,6 +69,11 @@ async def full_matrix_partial_tiles_and_reduction(dut):
                 break
         else:
             assert False, "tile timeout"
+    # The iterator counts the final tile before the controller returns to IDLE.
+    for _ in range(5):
+        if int(dut.job_done.value):
+            break
+        await tick()
     assert int(dut.job_done.value) == 1
     assert int(dut.accepted_writes.value) == 2*m*p
     for r in range(m):
@@ -161,6 +166,11 @@ async def packed_int4_matrix_partial_tiles_and_reduction(dut):
                 break
         else:
             assert False, "tile timeout"
+    # The iterator counts the final tile before the controller returns to IDLE.
+    for _ in range(5):
+        if int(dut.job_done.value):
+            break
+        await tick()
     assert int(dut.job_done.value) == 1
     assert int(dut.accepted_writes.value) == 2*m*p
     for r in range(m):
