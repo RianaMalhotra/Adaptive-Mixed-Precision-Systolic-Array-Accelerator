@@ -75,7 +75,7 @@ module accelerator_regs #(
             8'h28: req_rdata = 32'(b_addr);
             8'h30: req_rdata = 32'(inject_enable);
             8'h34: req_rdata = inject_mask;
-            8'h38: req_rdata = {30'b0, dfx_mismatch, dfx_sticky};
+            8'h38: req_rdata = {30'b0, (dfx_observed != selected_result), dfx_sticky};
             8'h3c: req_rdata = dfx_samples;
             8'h40: req_rdata = dfx_faults;
             8'h44: req_rdata = 32'(dfx_first_index);
