@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install FPGA synthesis and routing tools
         run: sudo apt-get update && sudo apt-get install -y yosys nextpnr-ice40
-      - name: Run compute-array synthesis sweep
+      - name: Run compute-array synthesis and routing sweep
         run: python3 scripts/synth_array.py
       - uses: actions/upload-artifact@v4
         if: always()

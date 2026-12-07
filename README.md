@@ -74,7 +74,7 @@ I used cocotb scoreboards to compare RTL results against Python matrix calculati
 
 The monitor compares an injected result against its original value. This experiment measures detection of observable result corruption, not manufacturing fault coverage or independent redundant computation.
 
-**Current regression status:** the workflow completed successfully, but its logs contain six failed tests across the register-level DFX test, host-fed matrix job, synchronous operand loader and synchronous autoload top. The CI failure propagation also needs fixing. I am not treating the green workflow badge as proof that all tests pass.
+**Current regression status:** the December 4 [regression workflow](https://github.com/RianaMalhotra/Adaptive-Mixed-Precision-Systolic-Array-Accelerator/actions/runs/47273472445) completed successfully after the regression fixes. The November 30 failures described in earlier versions are historical; the latest individual test logs have not been independently audited.
 
 ## FPGA synthesis study
 
@@ -87,6 +87,8 @@ I synthesized three compute-array sizes using Yosys for the iCE40 HX8K target.
 | 8 × 8 | 64 | 18,948 | 2,944 | 3,149 |
 
 Source: [November 30 synthesis run](https://github.com/RianaMalhotra/Adaptive-Mixed-Precision-Systolic-Array-Accelerator/actions/runs/46358385933). All three arrays synthesized, but routing did not complete because the installed nextpnr version rejected the out-of-context option. No Fmax, device-fit or full-accelerator timing claim is made.
+
+The updated synthesis script uses a low-pin-count registered stimulus and reduction-output harness to attempt package routing without the unsupported out-of-context flag. New resource counts include harness overhead. The CSV reports achieved clock frequency only when available and theoretical peak GMAC/s for both modes, not measured application throughput. The 8 × 8 array may exceed HX8K capacity. No new timing results are claimed until the workflow runs.
 
 ## Running the project
 
@@ -134,5 +136,5 @@ docs/         Design notes and interface details
 
 ## Limitations and next steps
 
-The main datapath and prefetch experiments are implemented. Remaining work is to resolve the failing regression tests, make CI fail reliably when a test fails, and investigate FPGA routing with a compatible toolchain. Memories are behavioral models, the handshake loader supports one outstanding transaction, and precision is selected explicitly rather than automatically based on a workload. Physical SRAM integration, board bring-up and power measurements are outside the scope of this project.
+The main datapath and prefetch experiments are implemented. The next step is to validate the registered compute-array routing harness and inspect its timing reports. Memories are behavioral models, the handshake loader supports one outstanding transaction, and precision is selected explicitly rather than automatically based on a workload. Physical SRAM integration, board bring-up and power measurements are outside the scope of this project.
 

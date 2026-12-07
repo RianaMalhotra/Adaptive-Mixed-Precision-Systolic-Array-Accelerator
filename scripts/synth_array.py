@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthesize TensorForge compute-array variants for an iCE40 HX8K study.
 
-The synthesis study is out-of-context: a failed route is reported as failed,
+The synthesis study uses a registered compute-array harness: a failed route is reported as failed,
 not represented as a timing measurement or treated as a full accelerator result.
 """
 import csv
@@ -15,7 +15,7 @@ OUT = ROOT / "synth" / "results"
 OUT.mkdir(parents=True, exist_ok=True)
 
 SIZES = (2, 4, 8)
-FIELDS = ("n", "pes", "lut4", "flip_flops", "carry", "route_status", "fmax_mhz", "error")
+FIELDS = ("n", "pes", "lut4", "flip_flops", "carry", "route_status", "fmax_mhz", "peak_int8_gmac_s", "peak_int4_gmac_s", "error")
 rows = []
 synthesis_failures = 0
 
@@ -39,14 +39,21 @@ for n in SIZES:
     # Elaborate from deferred ASTs once, using a fixed-size wrapper.
     # This avoids repeated parameter derivation and preserves a stable top name.
     wrapper = OUT / f"array_{n}_top.v"
+    # Registered serial stimulus and observation keep package I/O bounded.
+    # This is a compute-array timing harness, not a host interface.
     wrapper.write_text(
         f"module array_top(input clk, rst_n, clear, enable, mode_int4, "
-        f"input [{n*8-1}:0] a_rows, b_cols, "
-        f"output [{n*n*32-1}:0] accumulators);\n"
+        f"input serial_in, output reg serial_out);\\n"
+        f"reg [{n*16-1}:0] stimulus;\\n"
+        f"wire [{n*n*32-1}:0] accumulators;\\n"
+        f"always @(posedge clk) begin "
+        f"stimulus <= {{stimulus[{n*16-2}:0], serial_in}}; "
+        f"serial_out <= ^accumulators; end\\n"
         f"systolic_array #(.N({n}), .ACC_W(32)) dut "
-        "(.clk(clk), .rst_n(rst_n), .clear(clear), .enable(enable), "
-        ".mode_int4(mode_int4), .a_rows(a_rows), .b_cols(b_cols), "
-        ".accumulators(accumulators));\nendmodule\n"
+        f"(.clk(clk), .rst_n(rst_n), .clear(clear), .enable(enable), "
+        f".mode_int4(mode_int4), .a_rows(stimulus[{n*8-1}:0]), "
+        f".b_cols(stimulus[{n*16-1}:{n*8}]), "
+        ".accumulators(accumulators));\\nendmodule\\n"
     )
     yosys_script = (
         f"read_verilog -sv -defer {ROOT / 'rtl/compute/mixed_precision_pe.sv'} "
@@ -83,17 +90,10 @@ for n in SIZES:
     pnr_log = pathlib.Path(f"{stem}.nextpnr.log")
     cmd = [
         "nextpnr-ice40", "--hx8k", "--package", "ct256",
-        "--json", str(netlist), "--out-of-context", "--freq", "25",
+        "--json", str(netlist), "--pcf-allow-unconstrained", "--freq", "25",
         "--timing-allow-fail", "--report", str(report),
     ]
-    print(f"[N={n}] nextpnr out-of-context attempt", flush=True)
-    # Older nextpnr-ice40 builds do not support out-of-context routing.
-    help_result = subprocess.run(["nextpnr-ice40", "--help"], capture_output=True, text=True)
-    if "--out-of-context" not in help_result.stdout + help_result.stderr:
-        row.update(route_status="unsupported", error="nextpnr_no_out_of_context")
-        print("Out-of-context routing unsupported by installed nextpnr; synthesis results retained.", flush=True)
-        rows.append(row)
-        continue
+    print(f"[N={n}] nextpnr package routing attempt", flush=True)
     pnr = run_logged(cmd, pnr_log)
     if pnr.returncode:
         row["route_status"] = "failed"
@@ -109,6 +109,8 @@ for n in SIZES:
                             if isinstance(v, dict) and "achieved" in v]
                 if achieved:
                     row["fmax_mhz"] = min(achieved)
+                    row["peak_int8_gmac_s"] = round(n*n*min(achieved)/1000, 4)
+                    row["peak_int4_gmac_s"] = round(2*n*n*min(achieved)/1000, 4)
             except (ValueError, KeyError, TypeError) as exc:
                 row["error"] = f"timing_report: {exc}"
     rows.append(row)
