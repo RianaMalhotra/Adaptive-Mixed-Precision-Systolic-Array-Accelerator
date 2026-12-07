@@ -43,17 +43,17 @@ for n in SIZES:
     # This is a compute-array timing harness, not a host interface.
     wrapper.write_text(
         f"module array_top(input clk, rst_n, clear, enable, mode_int4, "
-        f"input serial_in, output reg serial_out);\\n"
-        f"reg [{n*16-1}:0] stimulus;\\n"
-        f"wire [{n*n*32-1}:0] accumulators;\\n"
+        f"input serial_in, output reg serial_out);\n"
+        f"reg [{n*16-1}:0] stimulus;\n"
+        f"wire [{n*n*32-1}:0] accumulators;\n"
         f"always @(posedge clk) begin "
         f"stimulus <= {{stimulus[{n*16-2}:0], serial_in}}; "
-        f"serial_out <= ^accumulators; end\\n"
+        f"serial_out <= ^accumulators; end\n"
         f"systolic_array #(.N({n}), .ACC_W(32)) dut "
         f"(.clk(clk), .rst_n(rst_n), .clear(clear), .enable(enable), "
         f".mode_int4(mode_int4), .a_rows(stimulus[{n*8-1}:0]), "
         f".b_cols(stimulus[{n*16-1}:{n*8}]), "
-        ".accumulators(accumulators));\\nendmodule\\n"
+        ".accumulators(accumulators));\nendmodule\n"
     )
     yosys_script = (
         f"read_verilog -sv -defer {ROOT / 'rtl/compute/mixed_precision_pe.sv'} "
