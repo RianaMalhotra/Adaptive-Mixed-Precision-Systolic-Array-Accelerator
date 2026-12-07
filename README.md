@@ -76,19 +76,29 @@ The monitor compares an injected result against its original value. This experim
 
 **Current regression status:** the December 4 [regression workflow](https://github.com/RianaMalhotra/Adaptive-Mixed-Precision-Systolic-Array-Accelerator/actions/runs/47273472445) completed successfully after the regression fixes. The November 30 failures described in earlier versions are historical; the latest individual test logs have not been independently audited.
 
-## FPGA synthesis study
+## FPGA synthesis and routing study
 
-I synthesized three compute-array sizes using Yosys for the iCE40 HX8K target.
+I used Yosys and nextpnr-ice40 to characterize a registered compute-array harness on the iCE40 HX8K (CT256). The harness reduces external pin requirements; resource counts include its overhead and are not full-accelerator results.
 
-| Array | PEs | LUT4s | Flip-flops | Carry cells |
-|---|---:|---:|---:|---:|
-| 2 × 2 | 4 | 1,192 | 160 | 196 |
-| 4 × 4 | 16 | 4,750 | 704 | 784 |
-| 8 × 8 | 64 | 18,948 | 2,944 | 3,149 |
+| Array | PEs | LUT4s | Flip-flops | Carry cells | Fmax (MHz) | Peak INT8 GMAC/s | Peak INT4 GMAC/s | Routing |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 × 2 | 4 | 1,217 | 193 | 194 | 50.91 | 0.2036 | 0.4073 | Passed |
+| 4 × 4 | 16 | 4,909 | 769 | 783 | 48.64 | 0.7782 | 1.5565 | Passed |
+| 8 × 8 | 64 | 19,610 | 3,073 | 3,144 | — | — | — | Capacity exceeded |
 
-Source: [November 30 synthesis run](https://github.com/RianaMalhotra/Adaptive-Mixed-Precision-Systolic-Array-Accelerator/actions/runs/46358385933). All three arrays synthesized, but routing did not complete because the installed nextpnr version rejected the out-of-context option. No Fmax, device-fit or full-accelerator timing claim is made.
+Source: [December 6 synthesis run](https://github.com/RianaMalhotra/Adaptive-Mixed-Precision-Systolic-Array-Accelerator/actions/runs/47744308354).
 
-The updated synthesis script uses a low-pin-count registered stimulus and reduction-output harness to attempt package routing without the unsupported out-of-context flag. New resource counts include harness overhead. The CSV reports achieved clock frequency only when available and theoretical peak GMAC/s for both modes, not measured application throughput. The 8 × 8 array may exceed HX8K capacity. No new timing results are claimed until the workflow runs.
+The 4 × 4 design delivers about 3.82 times the theoretical peak compute throughput of the 2 × 2 design, with a small reduction in achieved clock frequency. The 8 × 8 array synthesized but could not be placed because the device ran out of logic cells.
+
+Peak throughput is calculated as N² × Fmax / 1000 for INT8 and twice that for packed INT4, with Fmax in MHz. These are theoretical compute limits, not measured end-to-end throughput. Timing includes the registered harness; unconstrained package pin placement is not a board-ready implementation.
+
+```mermaid
+xychart-beta
+    title "Peak compute throughput (GMAC/s)"
+    x-axis ["2x2 INT8", "2x2 INT4", "4x4 INT8", "4x4 INT4"]
+    y-axis "GMAC/s" 0 --> 1.6
+    bar [0.2036, 0.4073, 0.7782, 1.5565]
+```
 
 ## Running the project
 
@@ -136,5 +146,5 @@ docs/         Design notes and interface details
 
 ## Limitations and next steps
 
-The main datapath and prefetch experiments are implemented. The next step is to validate the registered compute-array routing harness and inspect its timing reports. Memories are behavioral models, the handshake loader supports one outstanding transaction, and precision is selected explicitly rather than automatically based on a workload. Physical SRAM integration, board bring-up and power measurements are outside the scope of this project.
+The main datapath and prefetch experiments are implemented. The registered compute-array harness has routed successfully at 2 × 2 and 4 × 4. Future work could investigate larger FPGA targets and full-accelerator implementation. Memories are behavioral models, the handshake loader supports one outstanding transaction, and precision is selected explicitly rather than automatically based on a workload. Physical SRAM integration, board bring-up and power measurements are outside the scope of this project.
 
